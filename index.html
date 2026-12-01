@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Block-to-Unblock Code & Link Extractor</title>
+  <style>
+    * { box-sizing: border-box; font-family: Consolas, Monaco, monospace; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #090d16;
+      color: #e6edf3;
+    }
+    h1 { margin: 0 0 8px; color: #00f5d4; font-size: 1.4rem; }
+    p.sub { margin: 0 0 16px; color: #9aa7b8; font-size: 0.9rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: #111827;
+      border: 1px solid #243047;
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #2d3c59;
+      background: #0b101b;
+      color: #fff;
+    }
+    button {
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      background: #00bbf9;
+      color: #061018;
+      font-weight: 700;
+      cursor: pointer;
+      transition: filter 0.2s ease, transform 0.15s ease;
+    }
+    button:hover { filter: brightness(1.15); }
+    button.secondary { background: #26334d; color: #e6edf3; }
+    button.success { background: #00f5d4; color: #061018; }
+    textarea {
+      width: 100%;
+      min-height: 320px;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #243047;
+      background: #070b12;
+      color: #a5f3fc;
+      resize: vertical;
+      line-height: 1.45;
+    }
+    .stats { font-size: 0.82rem; color: #8fa1b7; }
+  </style>
+</head>
+<body>
+  <h1>Block-to-Unblock Extractor (Unlimited)</h1>
+  <p class="sub">I-fetch ang URL (kung open/CORS-enabled) o i-paste ang blocked HTML/JS/text source para ma-extract ang readable content, links, at code blocks.</p>
+
+  <div class="panel" style="margin-bottom: 16px;">
+    <div class="row">
+      <input id="urlInput" type="text" placeholder="Ilagay ang link (hal. https://example.com/page)" />
+      <button id="fetchBtn">Fetch Link</button>
+      <button id="extractBtn" class="success">Extract / Unblock Read</button>
+      <button id="copyBtn" class="secondary">Copy All Output</button>
+      <button id="clearBtn" class="secondary">Clear</button>
+    </div>
+    <div class="row">
+      <button class="secondary mode-btn" data-mode="readable">Readable Text</button>
+      <button class="secondary mode-btn" data-mode="links">All Extracted Links</button>
+      <button class="secondary mode-btn" data-mode="code">Code & Pre/Script Blocks</button>
+      <button class="secondary mode-btn" data-mode="cleanHtml">Cleaned HTML</button>
+    </div>
+    <div id="status" class="stats">Mode: Readable Text | Ready</div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <strong>Input (Raw Blocked Source / HTML / Text)</strong>
+      <textarea id="inputArea" placeholder="I-paste dito ang raw HTML, blocked page source, o text..."></textarea>
+    </div>
+    <div class="panel">
+      <strong>Extracted Output (Unlimited Copy-Ready)</strong>
+      <textarea id="outputArea" readonly placeholder="Lalabas dito ang na-extract na text, links, o codes..."></textarea>
+    </div>
+  </div>
+
+  <script>
+    let currentMode = "readable";
+    const urlInput = document.getElementById("urlInput");
+    const inputArea = document.getElementById("inputArea");
+    const outputArea = document.getElementById("outputArea");
+    const statusEl = document.getElementById("status");
+
+    document.querySelectorAll(".mode-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        currentMode = btn.dataset.mode;
+        runExtraction();
+      });
+    });
+
+    document.getElementById("fetchBtn").addEventListener("click", async () => {
+      const rawUrl = urlInput.value.trim();
+      if (!rawUrl) return alert("Maglagay muna ng URL.");
+      statusEl.textContent = "Fetching URL...";
+      try {
+        const res = await fetch(rawUrl);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const text = await res.text();
+        inputArea.value = text;
+        statusEl.textContent = `Fetched (${text.length.toLocaleString()} chars). Extracting...`;
+        runExtraction();
+      } catch (err) {
+        statusEl.textContent = `Direct fetch blocked/failed (${err.message}). I-paste ang source sa Input box o gamitin ang Bookmarklet/Console code sa ibaba.`;
+      }
+    });
+
+    document.getElementById("extractBtn").addEventListener("click", runExtraction);
+
+    document.getElementById("copyBtn").addEventListener("click", async () => {
+      outputArea.select();
+      await navigator.clipboard.writeText(outputArea.value);
+      statusEl.textContent = `Copied ${outputArea.value.length.toLocaleString()} characters to clipboard.`;
+    });
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      inputArea.value = "";
+      outputArea.value = "";
+      statusEl.textContent = "Cleared.";
+    });
+
+    function runExtraction() {
+      const raw = inputArea.value;
+      if (!raw.trim()) {
+        outputArea.value = "";
+        statusEl.textContent = "Walang laman ang input.";
+        return;
+      }
+
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(raw, "text/html");
+
+      // Remove common overlay/blocker elements if present
+      doc.querySelectorAll('[class*="paywall"], [class*="blocker"], [class*="modal-backdrop"], [id*="paywall"]').forEach(el => {
+        el.style.display = "none";
+      });
+
+      let result = "";
+
+      if (currentMode === "readable") {
+        const bodyText = (doc.body && doc.body.innerText) || doc.body.textContent || raw;
+        result = bodyText
+          .split("\n")
+          .map(line => line.trim())
+          .filter(Boolean)
+          .join("\n");
+      } else if (currentMode === "links") {
+        const urls = new Set();
+        doc.querySelectorAll("a[href], link[href], script[src], img[src], iframe[src]").forEach(el => {
+          const val = el.getAttribute("href") || el.getAttribute("src");
+          if (val) urls.add(val.trim());
+        });
+        const regexMatches = raw.match(/https?:\/\/[^\s"'<>()]+/g) || [];
+        regexMatches.forEach(u => urls.add(u));
+        result = Array.from(urls).join("\n");
+      } else if (currentMode === "code") {
+        const blocks = [];
+        doc.querySelectorAll("pre, code, script").forEach((el, idx) => {
+          const txt = el.textContent.trim();
+          if (txt) {
+            blocks.push(`--- BLOCK #${idx + 1} (${el.tagName.toLowerCase()}) ---\n${txt}`);
+          }
+        });
+        result = blocks.join("\n\n");
+      } else if (currentMode === "cleanHtml") {
+        doc.querySelectorAll("script, style, noscript").forEach(el => el.remove());
+        result = doc.documentElement.outerHTML;
+      }
+
+      outputArea.value = result;
+      statusEl.textContent = `Mode: ${currentMode} | Output length: ${result.length.toLocaleString()} chars`;
+    }
+  </script>
+</body>
+</html>
